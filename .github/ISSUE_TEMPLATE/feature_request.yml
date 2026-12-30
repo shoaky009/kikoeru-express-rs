@@ -1,0 +1,25 @@
+name: Feature Request
+description: 提交新功能建议或体验改进
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景 / 痛点
+      description: 描述你想解决什么问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案
+      description: 你希望它如何工作
+    validations:
+      required: true
+
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: 兼容性补充（可选）
+      description: 是否涉及与原版 API / iOS 客户端 / config.json 的兼容考虑

@@ -1,0 +1,88 @@
+[package]
+name = "kikoeru-express-rs"
+version = "0.6.21"
+edition = "2021"
+rust-version = "1.89"
+description = "Rust rewrite of Number178/kikoeru-express with illustrator metadata, external HTTP scan API, and a React Web UI"
+license = "GPL-3.0-or-later"
+readme = "README.md"
+repository = "https://github.com/shoaky009/kikoeru-express-rs"
+keywords = ["kikoeru", "asmr", "media-server", "axum", "sqlite"]
+categories = ["multimedia::audio", "web-programming::http-server"]
+
+[dependencies]
+# Web & Async
+axum = { version = "0.8", features = ["multipart", "macros"] }
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io", "rt"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "compression-gzip", "cors", "trace", "limit"] }
+futures = "0.3"
+async-stream = "0.3"
+async-trait = "0.1"
+bytes = "1"
+mime_guess = "2"
+
+# Database (SQLite WAL, bundled libsqlite3)
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "derive", "chrono"] }
+
+# Serialization & Time
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Auth & Crypto
+jsonwebtoken = "9"
+md-5 = "0.10"
+hex = "0.4"
+rand = "0.8"
+uuid = { version = "1", features = ["v4", "v5"] }
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+base64 = "0.22"
+
+# HTTP Client & Scraping
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream", "cookies"] }
+scraper = "0.22"
+url = "2"
+urlencoding = "2"
+
+# Filesystem, Text Encoding, Media
+unicode-normalization = "0.1"
+globset = "0.4"
+chardetng = "0.1"
+encoding_rs = "0.8"
+lofty = "0.22"
+imagesize = "0.13"
+notify = "7"
+notify-debouncer-full = "0.4"
+regex = "1"
+dirs = "5"
+
+# Error & Logging
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+tikv-jemallocator = { version = "0.6", features = ["background_threads", "unprefixed_malloc_on_supported_platforms"] }
+tikv-jemalloc-sys = { version = "0.6", features = ["background_threads", "unprefixed_malloc_on_supported_platforms"] }
+
+[dev-dependencies]
+tempfile = "3"
+http-body-util = "0.1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

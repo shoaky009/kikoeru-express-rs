@@ -1,0 +1,47 @@
+name: Bug Report
+description: 反馈程序缺陷、接口兼容问题或界面异常
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简明描述你遇到的问题以及期望行为
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deploy
+    attributes:
+      label: 部署方式
+      options:
+        - Docker (shoaky009/kikoeru-express-rs)
+        - Docker (ghcr.io)
+        - 独立二进制 / 源码编译
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 镜像标签
+      placeholder: 例如 v0.6.21 或 latest (sha256:...)
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图
+      description: 请注意先脱敏隐藏密码、JWT、API Key 等敏感信息
+      render: shell

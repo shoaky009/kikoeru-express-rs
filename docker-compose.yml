@@ -1,0 +1,26 @@
+services:
+  kikoeru:
+    image: shoaky009/kikoeru-express-rs:latest
+    # 也可使用 GitHub Container Registry：
+    # image: ghcr.io/shoaky009/kikoeru-express-rs:latest
+    container_name: kikoeru
+    restart: unless-stopped
+    ports:
+      - "8888:8888"
+      # 启用内置原生 HTTPS 时取消注释：
+      # - "8443:8443"
+    environment:
+      - TZ=Asia/Shanghai
+      # 公网部署建议开启生产模式（强制登录验证）
+      # - NODE_ENV=production
+      # 外部 HTTP 扫描触发 API Key（优先于 config.json，不落盘）
+      # - KIKOERU_SCAN_API_KEY=your-secret-scan-key
+      # 可选：元数据抓取代理（若使用局域网 OpenList 请加入 NO_PROXY）
+      # - HTTPS_PROXY=http://192.168.1.2:7890
+      # - NO_PROXY=localhost,127.0.0.1,192.168.1.0/24
+    volumes:
+      - ./config:/usr/src/kikoeru/config
+      - ./sqlite:/usr/src/kikoeru/sqlite
+      - ./covers:/usr/src/kikoeru/covers
+      # 本地音声目录挂载（可挂载多个目录，在管理后台分别添加）
+      # - ./VoiceWork:/usr/src/kikoeru/VoiceWork

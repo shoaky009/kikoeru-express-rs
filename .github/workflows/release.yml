@@ -1,0 +1,421 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release version tag (e.g. v0.6.21). Leave empty to build Docker only without creating a GitHub Release.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verify & Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      publish_release: ${{ steps.meta.outputs.publish_release }}
+      changelog_found: ${{ steps.changelog.outputs.found }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve version & validate tag consistency
+        id: meta
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            PUBLISH_RELEASE="true"
+          elif [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+            PUBLISH_RELEASE="true"
+          else
+            CARGO_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+            TAG="v${CARGO_VER}"
+            PUBLISH_RELEASE="false"
+          fi
+
+          VERSION="${TAG#v}"
+          BASE_VERSION="${VERSION%%-*}"
+          CARGO_VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          WEB_VER="$(node -p "require('./web/package.json').version")"
+
+          if [ "$PUBLISH_RELEASE" = "true" ] && [ "$BASE_VERSION" != "$CARGO_VER" ]; then
+            echo "::error::Tag ${TAG} (base ${BASE_VERSION}) does not match Cargo.toml version ${CARGO_VER}"
+            exit 1
+          fi
+          if [ "$CARGO_VER" != "$WEB_VER" ]; then
+            echo "::error::Cargo.toml version (${CARGO_VER}) does not match web/package.json (${WEB_VER})"
+            exit 1
+          fi
+
+          IS_PRE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRE="true"
+          fi
+
+          {
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "is_prerelease=${IS_PRE}"
+            echo "publish_release=${PUBLISH_RELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          awk -v ver="$VERSION" '
+            index($0, "## [" ver "]") == 1 { in_section=1; next }
+            in_section && index($0, "## [") == 1 { exit }
+            in_section { print }
+          ' CHANGELOG.md | sed -e '/./,$!d' > release-notes.md
+
+          if [ -s release-notes.md ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload extracted release notes
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check Rust fmt, clippy & tests
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --all-features --locked -- -D warnings
+          cargo test --locked
+
+      - name: Setup Node.js & build frontend
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web dist
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Upload frontend dist for binary bundles
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+
+  build-binaries:
+    name: Build Binaries (${{ matrix.target }})
+    needs: [verify]
+    if: ${{ needs.verify.outputs.publish_release == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: release-${{ matrix.target }}
+
+      - name: Download frontend dist
+        uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package release archive
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          STAGE="kikoeru-express-rs-${TAG}-${TARGET}"
+          mkdir -p "${STAGE}/public"
+          install -m 0755 target/release/kikoeru-express-rs "${STAGE}/kikoeru-express-rs"
+          cp -r web/dist/. "${STAGE}/public/"
+          cp README.md CHANGELOG.md LICENSE "${STAGE}/"
+          tar -czf "${STAGE}.tar.gz" "${STAGE}"
+
+      - name: Upload binary archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.target }}
+          path: kikoeru-express-rs-*.tar.gz
+          retention-days: 1
+
+  docker-build:
+    name: Build Docker (${{ matrix.platform }})
+    needs: [verify]
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            os: ubuntu-latest
+          - platform: linux/arm64
+            arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      DOCKERHUB_REPO: ${{ vars.DOCKERHUB_IMAGE || (secrets.DOCKERHUB_USERNAME != '' && format('{0}/kikoeru-express-rs', secrets.DOCKERHUB_USERNAME)) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        if: ${{ env.HAS_DOCKERHUB == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Resolve target repositories
+        id: repos
+        run: |
+          set -euo pipefail
+          GHCR_REPO="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/kikoeru-express-rs"
+          NAMES="${GHCR_REPO}"
+          if [ "${HAS_DOCKERHUB}" = "true" ] && [ -n "${DOCKERHUB_REPO}" ]; then
+            DH_LOWER="$(echo "${DOCKERHUB_REPO}" | tr '[:upper:]' '[:lower:]')"
+            NAMES="${NAMES},docker.io/${DH_LOWER}"
+          fi
+          echo "ghcr=${GHCR_REPO}" >> "$GITHUB_OUTPUT"
+          echo "names=${NAMES}" >> "$GITHUB_OUTPUT"
+
+      - name: Extract OCI labels
+        id: oci
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.repos.outputs.ghcr }}
+          tags: |
+            type=raw,value=${{ needs.verify.outputs.version }}
+
+      - name: Build & push architecture image by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.oci.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,scope=docker-${{ matrix.arch }},mode=max
+          outputs: type=image,"name=${{ steps.repos.outputs.names }}",push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export image digest
+        run: |
+          mkdir -p /tmp/digests
+          DIGEST="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  docker-merge:
+    name: Merge Multi-Arch Docker Manifests
+    needs: [verify, docker-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      DOCKERHUB_REPO: ${{ vars.DOCKERHUB_IMAGE || (secrets.DOCKERHUB_USERNAME != '' && format('{0}/kikoeru-express-rs', secrets.DOCKERHUB_USERNAME)) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download architecture digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        if: ${{ env.HAS_DOCKERHUB == 'true' }}
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: tags
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          IS_PRE: ${{ needs.verify.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          MINOR="$(echo "$VERSION" | awk -F. '{print $1"."$2}')"
+          {
+            echo "list<<EOF"
+            echo "${VERSION}"
+            if [ "$IS_PRE" != "true" ]; then
+              echo "${MINOR}"
+              echo "latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create & push multi-arch manifest lists
+        env:
+          TAG_LIST: ${{ steps.tags.outputs.list }}
+        run: |
+          set -euo pipefail
+          GHCR_REPO="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/kikoeru-express-rs"
+          REPOS=("${GHCR_REPO}")
+          if [ "${HAS_DOCKERHUB}" = "true" ] && [ -n "${DOCKERHUB_REPO}" ]; then
+            REPOS+=("docker.io/$(echo "${DOCKERHUB_REPO}" | tr '[:upper:]' '[:lower:]')")
+          fi
+
+          for REPO in "${REPOS[@]}"; do
+            TAG_ARGS=()
+            while IFS= read -r t; do
+              [ -n "$t" ] && TAG_ARGS+=(-t "${REPO}:${t}")
+            done <<< "${TAG_LIST}"
+
+            SOURCE_ARGS=()
+            for f in /tmp/digests/*; do
+              SOURCE_ARGS+=("${REPO}@sha256:$(basename "$f")")
+            done
+
+            docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCE_ARGS[@]}"
+            docker buildx imagetools inspect "${REPO}:${{ needs.verify.outputs.version }}"
+          done
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [verify, build-binaries, docker-merge]
+    if: ${{ needs.verify.outputs.publish_release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      HAS_DOCKERHUB: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+      DOCKERHUB_REPO: ${{ vars.DOCKERHUB_IMAGE || (secrets.DOCKERHUB_USERNAME != '' && format('{0}/kikoeru-express-rs', secrets.DOCKERHUB_USERNAME)) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: dist
+
+      - name: Download binary archives
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: binary-*
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums & release body
+        env:
+          TAG: ${{ needs.verify.outputs.tag }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          FOUND: ${{ needs.verify.outputs.changelog_found }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum kikoeru-express-rs-*.tar.gz > SHA256SUMS.txt)
+
+          GHCR_REPO="ghcr.io/$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')/kikoeru-express-rs"
+          {
+            if [ "$FOUND" = "true" ]; then
+              cat dist/release-notes.md
+              echo ""
+            fi
+            echo "### Docker 镜像（\`linux/amd64\` / \`linux/arm64\`）"
+            echo ""
+            echo '```bash'
+            if [ "${HAS_DOCKERHUB}" = "true" ] && [ -n "${DOCKERHUB_REPO}" ]; then
+              DH_LOWER="$(echo "${DOCKERHUB_REPO}" | tr '[:upper:]' '[:lower:]')"
+              echo "docker pull ${DH_LOWER}:${VERSION}"
+            fi
+            echo "docker pull ${GHCR_REPO}:${VERSION}"
+            echo '```'
+          } > release-body.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.verify.outputs.tag }}
+          name: ${{ needs.verify.outputs.tag }}
+          body_path: release-body.md
+          generate_release_notes: ${{ needs.verify.outputs.changelog_found != 'true' }}
+          prerelease: ${{ needs.verify.outputs.is_prerelease == 'true' }}
+          files: |
+            dist/kikoeru-express-rs-*.tar.gz
+            dist/SHA256SUMS.txt

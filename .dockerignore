@@ -1,0 +1,48 @@
+# Version control & GitHub metadata
+.git/
+.github/
+.gitignore
+.gitattributes
+.editorconfig
+.tool-versions
+
+# Build outputs & dependencies
+target/
+web/node_modules/
+web/dist/
+web/.vite/
+dist/
+public/
+
+# Runtime data & local files
+config/
+sqlite/
+covers/
+VoiceWork/
+audio_cache/
+lyrics/
+lyric/
+*.db
+*.db-*
+*.sqlite*
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.tar.gz
+
+# Documentation, tests & compose files
+docs/
+tests/
+*.md
+LICENSE
+docker-compose*.yml
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
