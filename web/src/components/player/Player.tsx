@@ -536,8 +536,8 @@ export function Player() {
       onSeeked={() => player.setTime(audio.current.currentTime)}
     />
 
-    {/* 页面内可拖拽悬浮字幕（未打开全屏且未弹出独立窗口时显示） */}
-    {floatLyricEnabled && !expanded && !pip.open && track && trackLyrics.currentLine && <FloatingLyrics
+    {/* 页面内可拖拽悬浮字幕（未打开全屏且未弹出独立窗口时挂载，跨空行保留拖拽位置） */}
+    {floatLyricEnabled && !expanded && !pip.open && track && <FloatingLyrics
       text={trackLyrics.currentLine}
       fontSize={lyricFontSize}
       onFontSizeChange={nextSize => setLyricSizePref(String(nextSize))}

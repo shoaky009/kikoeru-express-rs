@@ -121,7 +121,7 @@ FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.title="kikoeru-express-rs" \
       org.opencontainers.image.description="Rust rewrite of kikoeru-express with illustrator metadata, external HTTP scan API, native HTTPS, and modern React UI" \
-      org.opencontainers.image.version="0.6.21"
+      org.opencontainers.image.version="0.6.22"
 
 ENV IS_DOCKER=true
 

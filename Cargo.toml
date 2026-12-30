@@ -1,6 +1,6 @@
 [package]
 name = "kikoeru-express-rs"
-version = "0.6.21"
+version = "0.6.22"
 edition = "2021"
 rust-version = "1.89"
 description = "Rust rewrite of Number178/kikoeru-express with illustrator metadata, external HTTP scan API, and a React Web UI"
